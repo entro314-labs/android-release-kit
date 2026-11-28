@@ -67,7 +67,7 @@ permissions:
   id-token: write          # required: the reusable workflow's job asks for it (keyless Play access)
 jobs:
   android:
-    uses: OWNER/android-release-kit/.github/workflows/release.yml@<commit sha>
+    uses: entro314-labs/android-release-kit/.github/workflows/release.yml@<commit sha>
     with:
       stack: capacitor
       node_version: '24'
