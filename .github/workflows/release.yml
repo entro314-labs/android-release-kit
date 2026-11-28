@@ -8,8 +8,12 @@
 # Versions: version_name defaults to the pushed tag without its leading "v"; version_code defaults to
 # github.run_number + version_code_offset (it must grow with every upload to Play).
 #
+# Callers must grant `id-token: write` (and `contents: read`) to the calling job, even for build-only
+# or JSON-key runs: a reusable workflow's job cannot request more than its caller grants, and GitHub
+# refuses to start the run otherwise.
+#
 # Play credentials, when `track` is set (half a configuration fails the run, never skips silently):
-#   keyless  workload_identity_provider + service_account inputs (the caller grants id-token: write)
+#   keyless  workload_identity_provider + service_account inputs
 #   key      PLAY_SERVICE_ACCOUNT_JSON secret (a service-account JSON key)
 # The service account needs release rights in Play Console. The Play API only works for an app that
 # already has one release uploaded through Play Console.

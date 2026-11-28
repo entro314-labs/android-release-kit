@@ -64,7 +64,7 @@ on:
     tags: ['v*']
 permissions:
   contents: read
-  id-token: write          # keyless Play access
+  id-token: write          # required: the reusable workflow's job asks for it (keyless Play access)
 jobs:
   android:
     uses: OWNER/android-release-kit/.github/workflows/release.yml@<commit sha>
@@ -110,6 +110,9 @@ throwaway upload key over a project whose own signing config points at another k
 won, the versions were injected and read back, and `verify-android.sh` accepted the project's
 existing bundle and refused one signed by another key.
 
+The Fastfile's `build` lane ran under fastlane against the test Gradle stand-in.
+
 Not run for real: any Play API call (`play-upload.sh`, `play-auth.sh`), the Fastfile's
-`publish`/`promote` lanes (the Fastfile loads and lists its lanes), the reusable workflow,
-`prepare-android.sh` on Expo or React Native. APK builds are not supported.
+`publish`/`promote` lanes, the reusable and lint workflows, `prepare-android.sh` on Expo or
+React Native. APK builds are not supported. Capacitor apps that bundle their web assets (no
+`server.url`) need their web build before `cap sync`; the workflow's `install_command` can run it.
