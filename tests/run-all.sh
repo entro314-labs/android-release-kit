@@ -19,7 +19,7 @@ for c in keytool jarsigner zip unzip python3 openssl; do
 done
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/android-kit-tests.XXXXXX")" || exit 2
 ROOT="$(cd "$ROOT" && pwd -P)"
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap (older shellcheck: SC2317)
 cleanup() { if (( KEEP )); then echo "kept: $ROOT"; else rm -rf "$ROOT"; fi; }
 trap cleanup EXIT
 unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_UPLOAD_CERT_SHA256 \
