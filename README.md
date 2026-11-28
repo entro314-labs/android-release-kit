@@ -6,8 +6,8 @@ builds a release `.aab` signed with your upload key, proves it is signed by that
 debug key) with the versions you asked for, and publishes it to a Play track, either through the
 Play Developer API directly or with **fastlane supply**.
 
-Sibling of [apple-release-kit](../apple-release-kit) (same script conventions) and the other
-release kits; version bumps, changelog and tags are [release-kit](../release-kit)'s job.
+Sibling of [apple-release-kit](https://github.com/entro314-labs/apple-release-kit) (same script conventions) and the other
+release kits; version bumps, changelog and tags are [release-kit](https://github.com/entro314-labs/release-kit)'s job.
 
 ## What is in it
 
@@ -103,7 +103,8 @@ The API only works for an app that already exists with one upload made in Play C
 
 ## Status
 
-`tests/run-all.sh` passes (47 checks); shellcheck and actionlint/zizmor are clean.
+`tests/run-all.sh` passes (47 checks); shellcheck and actionlint/zizmor are clean. The lint workflow
+runs all of them on Ubuntu and is green.
 
 Run for real (Gradle 9.7, AGP from a Capacitor 8 app, bundletool 1.18.3): `build-android.sh` with a
 throwaway upload key over a project whose own signing config points at another key. The injected key
@@ -113,6 +114,6 @@ existing bundle and refused one signed by another key.
 The Fastfile's `build` lane ran under fastlane against the test Gradle stand-in.
 
 Not run for real: any Play API call (`play-upload.sh`, `play-auth.sh`), the Fastfile's
-`publish`/`promote` lanes, the reusable and lint workflows, `prepare-android.sh` on Expo or
+`publish`/`promote` lanes, the reusable release workflow, `prepare-android.sh` on Expo or
 React Native. APK builds are not supported. Capacitor apps that bundle their web assets (no
 `server.url`) need their web build before `cap sync`; the workflow's `install_command` can run it.
