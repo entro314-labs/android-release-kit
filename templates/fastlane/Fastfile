@@ -1,0 +1,83 @@
+# Fastfile for android-release-kit: copy to <Gradle project>/fastlane/Fastfile (with the Gemfile
+# next to the Gradle project). Building and verifying use the kit's scripts; publishing uses fastlane
+# supply (upload_to_play_store), for teams that also manage store listings, screenshots and promotions
+# with fastlane. play-upload.sh is the fastlane-free alternative for publishing.
+#
+#   ANDROID_RELEASE_KIT   path to a checkout of android-release-kit (required)
+#   PACKAGE_NAME          application ID (required)
+#   signing               ANDROID_KEYSTORE_PATH / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
+#   Play credentials      SUPPLY_JSON_KEY pointing at a service-account key is used by supply directly;
+#                         anything else (PLAY_ACCESS_TOKEN, PLAY_SERVICE_ACCOUNT_EMAIL, or a
+#                         gcloud_impersonated_service_account descriptor in SUPPLY_JSON_KEY) goes through
+#                         the kit's scripts/lib/play-auth.sh, the same resolver play-upload.sh uses.
+#
+#   fastlane build version_code:42 version_name:1.4.0
+#   fastlane publish track:internal version_code:42 version_name:1.4.0
+#   fastlane publish track:production rollout:0.1 aab:build/release/app-release.aab
+#   fastlane promote from:internal to:production
+
+require "json"
+
+default_platform(:android)
+
+KIT = File.expand_path(ENV.fetch("ANDROID_RELEASE_KIT") { UI.user_error!("set ANDROID_RELEASE_KIT to a checkout of android-release-kit") })
+PACKAGE_NAME = ENV.fetch("PACKAGE_NAME") { UI.user_error!("set PACKAGE_NAME to the application ID") }
+PROJECT_DIR = File.expand_path("..", __dir__)
+OUT_DIR = File.join(PROJECT_DIR, "build", "release")
+
+# Play credentials for supply. A real service-account key is left to supply (it reads SUPPLY_JSON_KEY);
+# every other form becomes a short-lived token from play-auth.sh, handed to googleauth in-process.
+def play_credentials!
+  key = ENV["SUPPLY_JSON_KEY"].to_s
+  return if !key.empty? && File.exist?(key) && JSON.parse(File.read(key))["type"] == "service_account"
+
+  token = sh("bash", "-c", 'source "$1" && play_token', "_", File.join(KIT, "scripts", "lib", "play-auth.sh"), log: false).lines.last.to_s.strip
+  UI.user_error!("play-auth.sh returned no token") if token.empty?
+  require "googleauth"
+  require "googleauth/bearer_token"
+  creds = Google::Auth::BearerTokenCredentials.new(token: token, expires_at: Time.now + 3000)
+  Google::Auth.define_singleton_method(:get_application_default) { |*_args| creds }
+end
+
+platform :android do
+  desc "Build the release bundle with the upload key and verify it"
+  lane :build do |options|
+    args = [File.join(KIT, "scripts", "build-android.sh"), "--project", PROJECT_DIR, "--out", OUT_DIR]
+    args += ["--version-code", options[:version_code].to_s] if options[:version_code]
+    args += ["--version-name", options[:version_name].to_s] if options[:version_name]
+    sh(*args).lines.last.strip
+  end
+
+  desc "Publish a bundle to a Play track with supply (builds one unless aab: is given)"
+  lane :publish do |options|
+    aab = options[:aab] || build(options)
+    play_credentials!
+    mapping = File.join(OUT_DIR, "mapping.txt")
+    upload_to_play_store(
+      package_name: PACKAGE_NAME,
+      track: options[:track] || "internal",
+      aab: aab,
+      mapping: File.exist?(mapping) ? mapping : nil,
+      release_status: options[:rollout] ? "inProgress" : (options[:status] || "completed"),
+      rollout: options[:rollout]&.to_s,
+      skip_upload_metadata: !options[:metadata],
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+
+  desc "Promote the newest release of one track to another without rebuilding"
+  lane :promote do |options|
+    play_credentials!
+    upload_to_play_store(
+      package_name: PACKAGE_NAME,
+      track: options[:from] || "internal",
+      track_promote_to: options[:to] || "production",
+      skip_upload_aab: true,
+      skip_upload_apk: true,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+end

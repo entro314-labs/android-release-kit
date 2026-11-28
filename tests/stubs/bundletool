@@ -1,0 +1,6 @@
+#!/bin/bash
+# Test stub: "bundletool dump manifest --bundle F --xpath /manifest/@X" reads X from kit-fixture.txt in F.
+bundle=""; xpath=""
+while [[ $# -gt 0 ]]; do case "$1" in --bundle) bundle="$2"; shift 2 ;; --xpath) xpath="$2"; shift 2 ;; *) shift ;; esac; done
+key="${xpath##*@}"; key="${key#android:}"
+unzip -p "$bundle" kit-fixture.txt 2>/dev/null | awk -F= -v k="$key" '$1 == k { print $2 }'

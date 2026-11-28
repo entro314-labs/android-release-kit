@@ -1,0 +1,284 @@
+# Reusable Android release workflow: prepare the project (Capacitor, Expo, React Native or native
+# Gradle), build a release .aab signed with the upload key, verify it (signer, package, versions),
+# keep it as a run artifact, and optionally publish it to a Google Play track.
+#
+# The kit's own scripts do the work (checked out from this workflow's repository at the exact commit
+# the caller pinned); every step here only wires inputs and secrets to them.
+#
+# Versions: version_name defaults to the pushed tag without its leading "v"; version_code defaults to
+# github.run_number + version_code_offset (it must grow with every upload to Play).
+#
+# Play credentials, when `track` is set (half a configuration fails the run, never skips silently):
+#   keyless  workload_identity_provider + service_account inputs (the caller grants id-token: write)
+#   key      PLAY_SERVICE_ACCOUNT_JSON secret (a service-account JSON key)
+# The service account needs release rights in Play Console. The Play API only works for an app that
+# already has one release uploaded through Play Console.
+
+name: Android release (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: 'capacitor, expo, react-native or native'
+        required: true
+        type: string
+      working_directory:
+        description: 'Directory of the app (holds package.json for JS stacks, the Gradle project for native)'
+        type: string
+        default: '.'
+      module:
+        description: 'Application module'
+        type: string
+        default: 'app'
+      variant:
+        description: 'Build variant (release, or a flavor variant such as prodRelease)'
+        type: string
+        default: 'release'
+      version_name:
+        description: 'versionName; empty = the tag without its leading v'
+        type: string
+        default: ''
+      version_code:
+        description: 'versionCode; empty = github.run_number + version_code_offset'
+        type: string
+        default: ''
+      version_code_offset:
+        description: 'Added to github.run_number when version_code is empty'
+        type: number
+        default: 0
+      java_version:
+        description: 'Temurin JDK for Gradle'
+        type: string
+        default: '21'
+      node_version:
+        description: 'Node.js for capacitor/expo/react-native; empty = the runner default'
+        type: string
+        default: ''
+      install_command:
+        description: 'Installs the JavaScript dependencies, e.g. "npm ci" or "pnpm install --frozen-lockfile" (JS stacks)'
+        type: string
+        default: ''
+      track:
+        description: 'Play track to publish to (internal, alpha, beta, production, or a closed track); empty = build only'
+        type: string
+        default: ''
+      status:
+        description: 'Release status: completed, draft, inProgress or halted'
+        type: string
+        default: 'completed'
+      rollout:
+        description: 'User fraction (0..1, exclusive) for a staged rollout'
+        type: string
+        default: ''
+      changes_not_sent_for_review:
+        description: 'Commit without sending the changes for review'
+        type: boolean
+        default: false
+      package_name:
+        description: 'Application ID; empty = read from the bundle'
+        type: string
+        default: ''
+      workload_identity_provider:
+        description: 'Keyless Play access: projects/N/locations/global/workloadIdentityPools/POOL/providers/PROVIDER'
+        type: string
+        default: ''
+      service_account:
+        description: 'Keyless Play access: the service account to impersonate'
+        type: string
+        default: ''
+      runner:
+        description: 'Runner label'
+        type: string
+        default: 'ubuntu-24.04'
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        description: 'base64 of the upload keystore'
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      ANDROID_UPLOAD_CERT_SHA256:
+        description: 'Expected upload certificate SHA-256; default: the keystore certificate'
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        description: 'Service-account JSON key for Play (alternative to keyless access)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write   # keyless Play access only; unused otherwise
+    env:
+      KIT: ${{ github.workspace }}/.android-release-kit/scripts
+      BUNDLETOOL_VERSION: '1.18.3'
+      BUNDLETOOL_SHA256: 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29'
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the kit's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .android-release-kit
+          persist-credentials: false
+
+      - name: Check the configuration
+        env:
+          STACK: ${{ inputs.stack }}
+          TRACK: ${{ inputs.track }}
+          WIF: ${{ inputs.workload_identity_provider }}
+          SA: ${{ inputs.service_account }}
+          HAS_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          INSTALL: ${{ inputs.install_command }}
+        run: |
+          set -euo pipefail
+          test -x "$KIT/build-android.sh" || { echo "::error::the kit checkout did not resolve (job.workflow_repository/job.workflow_sha)"; exit 1; }
+          case "$STACK" in
+            capacitor|expo|react-native) [[ -n "$INSTALL" ]] || { echo "::error::stack $STACK needs install_command"; exit 1; } ;;
+            native) ;;
+            *) echo "::error::stack must be capacitor, expo, react-native or native, not '$STACK'"; exit 1 ;;
+          esac
+          if [[ -n "$WIF" && -z "$SA" || -z "$WIF" && -n "$SA" ]]; then
+            echo "::error::workload_identity_provider and service_account go together"; exit 1
+          fi
+          if [[ -n "$TRACK" && -z "$WIF" && "$HAS_JSON" != true ]]; then
+            echo "::error::track '$TRACK' is set but there are no Play credentials (workload_identity_provider + service_account, or PLAY_SERVICE_ACCOUNT_JSON)"; exit 1
+          fi
+
+      - name: Resolve versions
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          OFFSET: ${{ inputs.version_code_offset }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          name="$VERSION_NAME"
+          if [[ -z "$name" ]]; then
+            [[ "$REF_TYPE" == tag ]] || { echo "::error::version_name is empty and this run is not for a tag"; exit 1; }
+            name="${REF_NAME#v}"
+          fi
+          code="${VERSION_CODE:-$((RUN_NUMBER + OFFSET))}"
+          [[ "$code" =~ ^[1-9][0-9]*$ ]] || { echo "::error::versionCode '$code' is not a positive integer"; exit 1; }
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "versionName $name, versionCode $code"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.node_version != ''
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Install JavaScript dependencies
+        if: inputs.install_command != ''
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          INSTALL: ${{ inputs.install_command }}
+        run: bash -c "$INSTALL"
+
+      - name: Install bundletool
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          curl -fsSL -o "$jar" "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          echo "$BUNDLETOOL_SHA256  $jar" | sha256sum -c -
+          echo "BUNDLETOOL_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: Write the upload keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Prepare the Gradle project
+        env:
+          STACK: ${{ inputs.stack }}
+          APP_DIR: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          args=(--stack "$STACK" --dir "$APP_DIR")
+          if [[ "$STACK" == expo ]]; then args+=(--version-code "$VERSION_CODE" --version-name "$VERSION_NAME"); fi
+          project="$("$KIT/prepare-android.sh" "${args[@]}" | tail -n 1)"
+          echo "GRADLE_PROJECT=$project" >> "$GITHUB_ENV"
+
+      - name: Build and verify the bundle
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_UPLOAD_CERT_SHA256: ${{ secrets.ANDROID_UPLOAD_CERT_SHA256 }}
+          MODULE: ${{ inputs.module }}
+          VARIANT: ${{ inputs.variant }}
+        run: |
+          set -euo pipefail
+          aab="$("$KIT/build-android.sh" --project "$GRADLE_PROJECT" --out "$RUNNER_TEMP/out" --module "$MODULE" --variant "$VARIANT" \
+            --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" | tail -n 1)"
+          echo "AAB=$aab" >> "$GITHUB_ENV"
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+      - name: Authenticate to Google (keyless)
+        id: gauth
+        if: inputs.track != '' && inputs.workload_identity_provider != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ inputs.workload_identity_provider }}
+          service_account: ${{ inputs.service_account }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+
+      - name: Publish to Google Play
+        if: inputs.track != ''
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          TRACK: ${{ inputs.track }}
+          STATUS: ${{ inputs.status }}
+          ROLLOUT: ${{ inputs.rollout }}
+          NO_REVIEW: ${{ inputs.changes_not_sent_for_review }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PLAY_ACCESS_TOKEN" ]]; then
+            umask 077
+            printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play-sa.json"
+            export SUPPLY_JSON_KEY="$RUNNER_TEMP/play-sa.json"
+          fi
+          args=("$AAB" --track "$TRACK" --status "$STATUS")
+          if [[ -n "$ROLLOUT" ]]; then args+=(--rollout "$ROLLOUT"); fi
+          if [[ -f "$RUNNER_TEMP/out/mapping.txt" ]]; then args+=(--mapping "$RUNNER_TEMP/out/mapping.txt"); fi
+          if [[ "$NO_REVIEW" == true ]]; then args+=(--changes-not-sent-for-review); fi
+          "$KIT/play-upload.sh" "${args[@]}"
+
+      - name: Remove credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/play-sa.json"

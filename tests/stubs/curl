@@ -1,0 +1,34 @@
+#!/bin/bash
+# Test stub for curl against the Google APIs. Appends "METHOD URL" to $STUB_STATE/curl.calls, saves
+# the body of a PUT to $STUB_STATE/curl.put and of a form POST to $STUB_STATE/curl.form, writes a
+# canned JSON response to the -o file and prints the -w status. STUB_CURL_FAIL=SUBSTRING answers
+# HTTP 403 for the first matching URL.
+method=GET; out=/dev/stdout; data=""; url=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -X) method="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    -w|-H) shift 2 ;;
+    --data|-d) data="$2"; shift 2 ;;
+    --data-binary) data="$2"; shift 2 ;;
+    -s|-S|-sS|-f|-L) shift ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+echo "$method $url" >> "${STUB_STATE:?}/curl.calls"
+if [[ -n "${STUB_CURL_FAIL:-}" && "$url" == *"$STUB_CURL_FAIL"* ]]; then
+  echo '{"error":{"code":403,"message":"stub: The caller does not have permission"}}' > "$out"; printf 403; exit 0
+fi
+case "$method $url" in
+  "POST https://iamcredentials"*) body='{"accessToken":"tok-impersonated","expireTime":"2026-01-01T00:00:00Z"}' ;;
+  "POST https://oauth2.googleapis.com/token"*) printf '%s' "$data" > "$STUB_STATE/curl.form"; body='{"access_token":"tok-from-key","expires_in":3599}' ;;
+  "POST "*"/edits/"*":validate"|"POST "*"/edits/"*":commit"*) body='{}' ;;
+  "POST "*"/bundles?uploadType=media") body='{"versionCode":42,"sha256":"abc"}' ;;
+  "POST "*"/deobfuscationFiles/"*) body='{"deobfuscationFile":{"symbolType":"proguard"}}' ;;
+  "POST "*"/edits") body='{"id":"edit-1","expiryTimeSeconds":"9999999999"}' ;;
+  "PUT "*"/tracks/"*) printf '%s' "$data" > "$STUB_STATE/curl.put"; body="$data" ;;
+  "DELETE "*) body='' ;;
+  *) echo '{"error":"stub: unexpected call"}' > "$out"; printf 404; exit 0 ;;
+esac
+printf '%s' "$body" > "$out"; printf 200
