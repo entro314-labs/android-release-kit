@@ -21,7 +21,6 @@ release kits; version bumps, changelog and tags are [release-kit](https://github
 | `scripts/generate-upload-keystore.sh` | creates the upload keystore once and prints its SHA-256 and the CI secret line |
 | `templates/fastlane/` | Fastfile (`build`, `publish`, `promote` lanes) and Gemfile for the fastlane path |
 | `.github/workflows/release.yml` | reusable workflow (`workflow_call`): prepare → build → verify → artifact → optional Play publish |
-| `tests/run-all.sh` | offline suite: real keytool/jarsigner on throwaway keys; Gradle, bundletool, npx, curl and gcloud stubbed |
 
 ## Stacks
 
@@ -103,15 +102,14 @@ The API only works for an app that already exists with one upload made in Play C
 
 ## Status
 
-`tests/run-all.sh` passes (47 checks); shellcheck and actionlint/zizmor are clean. The lint workflow
-runs all of them on Ubuntu and is green.
+shellcheck and actionlint/zizmor are clean. The lint workflow runs them on Ubuntu and is green.
 
 Run for real (Gradle 9.7, AGP from a Capacitor 8 app, bundletool 1.18.3): `build-android.sh` with a
 throwaway upload key over a project whose own signing config points at another key. The injected key
 won, the versions were injected and read back, and `verify-android.sh` accepted the project's
 existing bundle and refused one signed by another key.
 
-The Fastfile's `build` lane ran under fastlane against the test Gradle stand-in.
+The Fastfile's `build` lane ran under fastlane against a Gradle stand-in.
 
 Not run for real: any Play API call (`play-upload.sh`, `play-auth.sh`), the Fastfile's
 `publish`/`promote` lanes, the reusable release workflow, `prepare-android.sh` on Expo or

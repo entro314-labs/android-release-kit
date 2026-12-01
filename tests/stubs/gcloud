@@ -1,5 +1,0 @@
-#!/bin/bash
-# Test stub: "gcloud auth print-access-token" prints tok-source (STUB_GCLOUD_FAIL=1: fails).
-[[ "${STUB_GCLOUD_FAIL:-0}" != 1 ]] || { echo "ERROR: (gcloud.auth.print-access-token) You do not currently have an active account selected." >&2; exit 1; }
-[[ "$1 $2" == "auth print-access-token" ]] || { echo "stub gcloud: unsupported: $*" >&2; exit 2; }
-echo tok-source

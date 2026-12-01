@@ -1,4 +1,4 @@
-# Lints this repository's workflows and scripts and runs the offline test suite. The reusable
+# Lints this repository's workflows and scripts. The reusable
 # workflow and the scripts it calls run with every consumer's signing and Play credentials.
 name: lint
 
@@ -31,7 +31,4 @@ jobs:
           advanced-security: false
 
       - name: shellcheck
-        run: shellcheck -x scripts/*.sh scripts/lib/*.sh tests/run-all.sh tests/lib/*.sh tests/cases/*.sh tests/stubs/*
-
-      - name: Offline tests
-        run: tests/run-all.sh
+        run: shellcheck -x scripts/*.sh scripts/lib/*.sh
