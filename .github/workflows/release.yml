@@ -141,6 +141,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the configuration
+        id: config
         env:
           STACK: ${{ inputs.stack }}
           TRACK: ${{ inputs.track }}
@@ -154,7 +155,8 @@ jobs:
           set -euo pipefail
           test -x "$KIT/build-android.sh" || { echo "::error::the kit checkout did not resolve (job.workflow_repository/job.workflow_sha)"; exit 1; }
           source "$KIT/lib/common.sh"
-          play_status "$STATUS" "$ROLLOUT" >/dev/null
+          status="$(play_status "$STATUS" "$ROLLOUT")"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
           case "$STACK" in
             capacitor|expo|react-native) [[ -n "$INSTALL" ]] || { echo "::error::stack $STACK needs install_command"; exit 1; } ;;
             native) ;;
@@ -234,6 +236,7 @@ jobs:
           echo "GRADLE_PROJECT=$project" >> "$GITHUB_ENV"
 
       - name: Build and verify the bundle
+        id: build
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -248,6 +251,7 @@ jobs:
           echo "AAB=$aab" >> "$GITHUB_ENV"
 
       - name: Keep the bundle
+        id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
@@ -265,6 +269,7 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
 
       - name: Publish to Google Play
+        id: publish
         if: inputs.track != ''
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
@@ -291,3 +296,35 @@ jobs:
       - name: Remove credentials
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/play-sa.json"
+
+      - name: Android release summary
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ job.status }}
+          BUILT: ${{ steps.build.outcome }}
+          ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
+          PLAY: ${{ steps.publish.outcome }}
+          TRACK: ${{ inputs.track }}
+          STATUS: ${{ steps.config.outputs.status }}
+          NO_REVIEW: ${{ inputs.changes_not_sent_for_review }}
+        run: |
+          {
+            printf '### Android release (%s)\n\n' "$RESULT"
+            printf -- '- Bundle build and verification — %s\n' "$BUILT"
+            if [[ "${VERSION_CODE:-}" =~ ^[0-9]+$ ]]; then printf -- '- Version code — %s\n' "$VERSION_CODE"; fi
+            printf -- '- Run artifact ID — %s\n' "${ARTIFACT_ID:-unavailable}"
+            if [[ -z "$TRACK" ]]; then
+              echo '- Build only. Google Play skipped.'
+            else
+              printf -- '- Google Play track — %s\n' "${TRACK//[^a-zA-Z0-9._-]/?}"
+              case "$PLAY" in
+                success)
+                  printf -- '- Edit committed (%s).\n' "$STATUS"
+                  if [[ "$NO_REVIEW" == true ]]; then echo '- Changes held for review submission.'; fi
+                  if [[ "$RESULT" != success ]]; then echo '- Check cleanup before retrying. The edit was committed.'; fi ;;
+                failure|cancelled) echo '- Commit unconfirmed. Check Play Console before retrying.' ;;
+                *) echo '- Play publication skipped.' ;;
+              esac
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
