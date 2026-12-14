@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # play-upload.sh — publish an .aab to a Google Play track through the Play Developer API (edits):
 # insert an edit, upload the bundle (and the R8 mapping), set the track release, validate, commit.
-# Any failure deletes the edit, so nothing half-done is left open in Play Console.
+# On failure, attempt to discard the open edit and report unconfirmed cleanup.
 #
 #   play-upload.sh FILE.aab --track TRACK [--package ID] [--status S] [--rollout F] [--mapping FILE]
 #                  [--notes FILE --notes-language L] [--release-name NAME]
@@ -51,17 +51,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$FILE" && -n "$TRACK" ]] || { usage >&2; exit 1; }
 [[ -f "$FILE" && "$FILE" == *.aab ]] || die "not an existing .aab: $FILE"
-if [[ -n "$ROLLOUT" ]]; then
-  python3 -c 'import sys; f=float(sys.argv[1]); sys.exit(0 if 0 < f < 1 else 1)' "$ROLLOUT" 2>/dev/null \
-    || die "--rollout must be a fraction between 0 and 1 (exclusive): $ROLLOUT"
-  STATUS="${STATUS:-inProgress}"
-fi
-STATUS="${STATUS:-completed}"
-case "$STATUS" in
-  completed|draft) [[ -z "$ROLLOUT" ]] || die "--rollout needs --status inProgress or halted" ;;
-  inProgress|halted) [[ -n "$ROLLOUT" ]] || die "--status $STATUS needs --rollout" ;;
-  *) die "bad --status: $STATUS (completed|draft|inProgress|halted)" ;;
-esac
+STATUS="$(play_status "$STATUS" "$ROLLOUT")"
 if [[ -n "$MAPPING" && ! -f "$MAPPING" ]]; then die "--mapping not found: $MAPPING"; fi
 if [[ -n "$NOTES" && ! -f "$NOTES" ]]; then die "--notes not found: $NOTES"; fi
 load_env "${RELEASE_ENV:-release.env}"
@@ -77,9 +67,13 @@ TOKEN="$(play_token)"
 BODY="$(mktemp)"
 EDIT=""
 cleanup() {
-  local rc=$?
+  local rc=$? code
   if [[ -n "$EDIT" ]]; then
-    curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$PKG/edits/$EDIT" || warn "could not delete edit $EDIT"
+    code="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$PKG/edits/$EDIT")" || code=network
+    if [[ ! "$code" =~ ^2[0-9][0-9]$ ]]; then
+      warn "could not delete edit $EDIT ($code). Check the edit and track for $PKG in Play before retrying."
+      if (( rc == 0 )); then rc=1; fi
+    fi
   fi
   rm -f "$BODY"
   exit "$rc"

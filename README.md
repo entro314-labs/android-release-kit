@@ -51,6 +51,11 @@ aab=$(scripts/build-android.sh --project "$project" --out build/android --versio
 scripts/play-upload.sh "$aab" --track internal --mapping build/android/mapping.txt --validate-only
 ```
 
+With a rollout fraction strictly between 0 and 1, the default Play status is
+`inProgress`. Use `halted` explicitly to pause a staged rollout. Without a fraction
+the default is `completed`, and `draft` is also allowed. Validation fails if Play
+does not confirm edit deletion. Check the reported edit ID and track before retrying.
+
 First upload key: `scripts/generate-upload-keystore.sh --out ~/keys/upload.jks --alias upload --dname "CN=My App, O=Me, C=US"`.
 Keep the keystore and its password backed up outside the repo.
 

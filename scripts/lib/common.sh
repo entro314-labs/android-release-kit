@@ -48,3 +48,20 @@ json_get() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys
 
 # norm_fp FINGERPRINT — upper-case hex without colons or spaces, for comparing certificate digests.
 norm_fp() { printf '%s' "$1" | tr -d ': ' | tr '[:lower:]' '[:upper:]'; }
+
+# Validate before building in CI and again before opening a Play edit.
+play_status() {
+  local status="$1" rollout="$2"
+  if [[ -n "$rollout" ]]; then
+    python3 -c 'import sys; f=float(sys.argv[1]); sys.exit(0 if 0 < f < 1 else 1)' "$rollout" 2>/dev/null \
+      || die "--rollout must be a fraction between 0 and 1 (exclusive): $rollout"
+    status="${status:-inProgress}"
+  fi
+  status="${status:-completed}"
+  case "$status" in
+    completed|draft) [[ -z "$rollout" ]] || die "--rollout needs --status inProgress or halted" ;;
+    inProgress|halted) [[ -n "$rollout" ]] || die "--status $status needs --rollout" ;;
+    *) die "bad --status: $status (completed|draft|inProgress|halted)" ;;
+  esac
+  printf '%s' "$status"
+}

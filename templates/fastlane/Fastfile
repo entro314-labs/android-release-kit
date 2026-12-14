@@ -50,6 +50,17 @@ platform :android do
 
   desc "Publish a bundle to a Play track with supply (builds one unless aab: is given)"
   lane :publish do |options|
+    rollout = options[:rollout]&.to_s
+    rollout = nil if rollout == ""
+    status = options[:status].to_s
+    status = rollout ? "inProgress" : "completed" if status.empty?
+    if rollout
+      fraction = Float(rollout, exception: false)
+      UI.user_error!("rollout must be between 0 and 1 (exclusive)") unless fraction && fraction > 0 && fraction < 1
+      UI.user_error!("rollout requires inProgress or halted") unless %w[inProgress halted].include?(status)
+    elsif !%w[completed draft].include?(status)
+      UI.user_error!("use completed or draft without rollout")
+    end
     aab = options[:aab] || build(options)
     play_credentials!
     mapping = File.join(OUT_DIR, "mapping.txt")
@@ -58,8 +69,8 @@ platform :android do
       track: options[:track] || "internal",
       aab: aab,
       mapping: File.exist?(mapping) ? mapping : nil,
-      release_status: options[:rollout] ? "inProgress" : (options[:status] || "completed"),
-      rollout: options[:rollout]&.to_s,
+      release_status: status,
+      rollout: rollout,
       skip_upload_metadata: !options[:metadata],
       skip_upload_images: true,
       skip_upload_screenshots: true

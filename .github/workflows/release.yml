@@ -70,7 +70,7 @@ on:
       status:
         description: 'Release status: completed, draft, inProgress or halted'
         type: string
-        default: 'completed'
+        default: ''
       rollout:
         description: 'User fraction (0..1, exclusive) for a staged rollout'
         type: string
@@ -144,6 +144,8 @@ jobs:
         env:
           STACK: ${{ inputs.stack }}
           TRACK: ${{ inputs.track }}
+          STATUS: ${{ inputs.status }}
+          ROLLOUT: ${{ inputs.rollout }}
           WIF: ${{ inputs.workload_identity_provider }}
           SA: ${{ inputs.service_account }}
           HAS_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
@@ -151,6 +153,8 @@ jobs:
         run: |
           set -euo pipefail
           test -x "$KIT/build-android.sh" || { echo "::error::the kit checkout did not resolve (job.workflow_repository/job.workflow_sha)"; exit 1; }
+          source "$KIT/lib/common.sh"
+          play_status "$STATUS" "$ROLLOUT" >/dev/null
           case "$STACK" in
             capacitor|expo|react-native) [[ -n "$INSTALL" ]] || { echo "::error::stack $STACK needs install_command"; exit 1; } ;;
             native) ;;
@@ -277,7 +281,8 @@ jobs:
             printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play-sa.json"
             export SUPPLY_JSON_KEY="$RUNNER_TEMP/play-sa.json"
           fi
-          args=("$AAB" --track "$TRACK" --status "$STATUS")
+          args=("$AAB" --track "$TRACK")
+          if [[ -n "$STATUS" ]]; then args+=(--status "$STATUS"); fi
           if [[ -n "$ROLLOUT" ]]; then args+=(--rollout "$ROLLOUT"); fi
           if [[ -f "$RUNNER_TEMP/out/mapping.txt" ]]; then args+=(--mapping "$RUNNER_TEMP/out/mapping.txt"); fi
           if [[ "$NO_REVIEW" == true ]]; then args+=(--changes-not-sent-for-review); fi
